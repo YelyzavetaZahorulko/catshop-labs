@@ -19,6 +19,10 @@ on:
       - ".github/actions/**"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -36,8 +40,12 @@ jobs:
       push: true
 
   qa:
-    name: qa
+    name: qa (${{ matrix.profile }})
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [none, partner]
     uses: ./.github/workflows/_qa.yml
     permissions:
       contents: read
@@ -45,21 +53,21 @@ jobs:
     with:
       image: ${{ needs.build.outputs.image }}
       working-directory: lab-03
+      profile: ${{ matrix.profile }}
 
-  report:
-    name: report the image
+  publish:
+    name: publish digest
     needs: [build, qa]
     runs-on: ubuntu-24.04
     steps:
-      - name: Print image digest
+      - name: Write published.txt
         env:
-          DIGEST: ${{ needs.build.outputs.digest }}
           IMAGE: ${{ needs.build.outputs.image }}
         run: |
-          if [ -z "$DIGEST" ]; then
-            echo "Image was built but not pushed."
-            exit 0
-          fi
-          echo "digest: $DIGEST"
-          echo "image:  $IMAGE"
-          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "$IMAGE" > published.txt
+          echo "QA passed for: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published
+          path: published.txt

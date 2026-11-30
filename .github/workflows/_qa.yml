@@ -12,10 +12,10 @@ on:
         type: string
         required: true
       profile:
-        description: Compose profile for the stack; "partner" starts the partner stub
+        description: '"partner" starts the partner stub, anything else leaves it out'
         type: string
         required: false
-        default: ""
+        default: none
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
       QA_PROFILE: ${{ inputs.profile }}
       QA_BASE_URL: http://localhost:8080
       COMPOSE_FILE: ${{ inputs.working-directory }}/qa/compose.qa.yaml
-      COMPOSE_PROFILES: ${{ inputs.profile }}
+      COMPOSE_PROFILES: ${{ inputs.profile == 'partner' && 'partner' || '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -54,12 +54,28 @@ jobs:
       - name: Start the stack
         run: docker compose up -d --wait
 
+      - name: Wait for the partner
+        if: inputs.profile == 'partner'
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs "$QA_BASE_URL/price/MK-II" && exit 0
+            sleep 1
+          done
+          exit 1
+
       - name: Run the QA suite
-        run: python -m pytest "${{ inputs.working-directory }}/qa" -v
+        run: python -m pytest "${{ inputs.working-directory }}/qa" -v --junitxml=qa-report-${{ inputs.profile }}.xml
 
       - name: Stack logs
         if: failure()
         run: docker compose logs
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-report-${{ inputs.profile }}
+          path: qa-report-${{ inputs.profile }}.xml
 
       - name: Tear the stack down
         if: always()
