@@ -30,7 +30,7 @@ RUN groupadd --system app && \
     mkdir -p /data && \
     chown app:app /data
 
-COPY --chown=app:app app.py ./
+COPY app.py ./
 
 USER app
 

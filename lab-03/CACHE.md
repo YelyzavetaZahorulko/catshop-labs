@@ -9,6 +9,20 @@ Both runs are `pipeline-lab-03` on branch `lab-03`, same Dockerfile and same req
 
 **Saved: 72 s per run, 46% faster.**
 
+Where the time went (seconds, from the jobs API):
+
+| step | cold | warm | saved |
+|---|---|---|---|
+| `build` job · Build and push | 70 | 5 | 65 — layer cache |
+| `build` job · whole job | 89 | 24 | 65 |
+| `test` job · install dependencies | 7 | 3 | 4 — pip cache |
+| `test` job · whole job | 16 | 10 | 6 |
+| `qa` job · whole job (not cached) | 38 | 36 | 2 |
+
+The layer cache did almost all the work: on the warm run every Dockerfile step is `CACHED`,
+including `pip install` inside the image. The pip cache saves only a few seconds, because the
+three wheels download quickly anyway.
+
 Caches used:
 
 - dependency cache: `actions/cache` on `~/.cache/pip`, key
