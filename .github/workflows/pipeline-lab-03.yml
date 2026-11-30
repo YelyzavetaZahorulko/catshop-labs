@@ -7,6 +7,7 @@ on:
       - "lab-03/**"
       - ".github/workflows/pipeline-lab-03.yml"
       - ".github/workflows/_build-and-test.yml"
+      - ".github/workflows/_qa.yml"
       - ".github/actions/**"
   pull_request:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - "lab-03/**"
       - ".github/workflows/pipeline-lab-03.yml"
       - ".github/workflows/_build-and-test.yml"
+      - ".github/workflows/_qa.yml"
       - ".github/actions/**"
   workflow_dispatch:
 
@@ -31,11 +33,22 @@ jobs:
       working-directory: lab-03
       image-name: catshop-lab-03
       python-version: "3.12"
-      push: ${{ github.event_name != 'pull_request' }}
+      push: true
+
+  qa:
+    name: qa
+    needs: build
+    uses: ./.github/workflows/_qa.yml
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image: ${{ needs.build.outputs.image }}
+      working-directory: lab-03
 
   report:
     name: report the image
-    needs: build
+    needs: [build, qa]
     runs-on: ubuntu-24.04
     steps:
       - name: Print image digest
