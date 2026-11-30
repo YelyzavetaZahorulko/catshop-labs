@@ -1,0 +1,52 @@
+name: pipeline-lab-03
+
+on:
+  push:
+    branches: [lab-03]
+    paths:
+      - "lab-03/**"
+      - ".github/workflows/pipeline-lab-03.yml"
+      - ".github/workflows/_build-and-test.yml"
+      - ".github/actions/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "lab-03/**"
+      - ".github/workflows/pipeline-lab-03.yml"
+      - ".github/workflows/_build-and-test.yml"
+      - ".github/actions/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build and test
+    uses: ./.github/workflows/_build-and-test.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      working-directory: lab-03
+      image-name: catshop-lab-03
+      python-version: "3.12"
+      push: ${{ github.event_name != 'pull_request' }}
+
+  report:
+    name: report the image
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Print image digest
+        env:
+          DIGEST: ${{ needs.build.outputs.digest }}
+          IMAGE: ${{ needs.build.outputs.image }}
+        run: |
+          if [ -z "$DIGEST" ]; then
+            echo "Image was built but not pushed."
+            exit 0
+          fi
+          echo "digest: $DIGEST"
+          echo "image:  $IMAGE"
+          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
