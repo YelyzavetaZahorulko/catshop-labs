@@ -17,6 +17,12 @@ on:
   pull_request:
     paths: ["lab-04/**", ".github/workflows/lab-04.yml"]
   workflow_dispatch:        # your space is wiped after 48 idle hours — this rebuilds it
+    inputs:
+      mode:
+        description: "apply = build it, plan = only say what would change"
+        type: choice
+        options: [apply, plan]
+        default: apply
 
 permissions:
   contents: read
@@ -26,9 +32,10 @@ jobs:
   deploy:
     uses: kse-ci-cd-basics-course/catshop-grader/.github/workflows/lab-04-deploy.yml@v1
     with:
-      hcp_org: ${{ vars.TF_CLOUD_ORGANIZATION }}
-    secrets:
-      TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+      path: lab-04
+      state_name: lab-04
+      mode: ${{ inputs.mode || 'auto' }}
+      drift_check: true
 
   config:
     name: "section · config"
