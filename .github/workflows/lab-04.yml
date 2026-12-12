@@ -40,6 +40,7 @@ jobs:
       state_name: lab-04
       mode: ${{ inputs.mode || (github.event_name == 'push' && github.ref_name == 'lab-04' && 'apply') || 'auto' }}
       drift_check: true
+      destroy: true
 
   config:
     name: "section · config"
