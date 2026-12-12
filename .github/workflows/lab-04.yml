@@ -12,7 +12,7 @@ name: lab 4
 
 on:
   push:
-    branches: [main]
+    branches: [main, lab-04]
     paths: ["lab-04/**", ".github/workflows/lab-04.yml"]
   pull_request:
     paths: ["lab-04/**", ".github/workflows/lab-04.yml"]
@@ -24,6 +24,10 @@ on:
         options: [apply, plan]
         default: apply
 
+concurrency:
+  group: lab-04-state
+  cancel-in-progress: false
+
 permissions:
   contents: read
   id-token: write           # without this there is no token and no certificate
@@ -34,7 +38,7 @@ jobs:
     with:
       path: lab-04
       state_name: lab-04
-      mode: ${{ inputs.mode || 'auto' }}
+      mode: ${{ inputs.mode || (github.event_name == 'push' && github.ref_name == 'lab-04' && 'apply') || 'auto' }}
       drift_check: true
 
   config:
