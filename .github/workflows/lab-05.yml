@@ -1,0 +1,235 @@
+name: lab-05
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lab-05/**"
+      - "!lab-05/**.md"
+      - ".github/workflows/lab-05.yml"
+      - ".github/actions/terraform-root/**"
+  pull_request:
+    paths:
+      - "lab-05/**"
+      - "!lab-05/**.md"
+      - ".github/workflows/lab-05.yml"
+      - ".github/actions/terraform-root/**"
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: "Roll back: deploy this sha256:... without building. Empty = build this commit"
+        type: string
+        default: ""
+      clear_space:
+        description: "Remove every container in my space first (lab 4 holds the port)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Deployments queue up behind each other; pull requests only plan
+concurrency:
+  group: lab-05-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/yelyzavetazahorulko/catshop-lab-05
+  BASE_URL: https://grizik.tech/${{ github.repository_owner }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Skipped on a rollback: that image already exists
+      - name: Build, and push unless this is a pull request
+        if: inputs.digest == ''
+        uses: docker/build-push-action@v6
+        with:
+          context: lab-05/app
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ env.IMAGE }}:sha-${{ github.sha }}
+          build-args: GIT_SHA=${{ github.sha }}
+          cache-from: type=gha,scope=lab-05
+          cache-to: type=gha,scope=lab-05,mode=max
+
+  resolve:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      digest: ${{ steps.digest.outputs.digest }}
+      image: ${{ steps.digest.outputs.image }}
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide the digest
+        id: digest
+        env:
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.digest }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            # Nothing was pushed, so plan against what integration runs now
+            digest=$(curl -fsS -m 10 "$BASE_URL/integration/version" | jq -r .digest || true)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || digest="sha256:$(printf '0%.0s' {1..64})"
+          elif [ -n "$REQUESTED" ]; then
+            digest="$REQUESTED"
+            docker buildx imagetools inspect "$IMAGE@$digest"
+          else
+            digest=$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)
+          fi
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::not a digest: $digest"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE@$digest" >> "$GITHUB_OUTPUT"
+          echo "\`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  edge:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - name: Clear the space
+        if: inputs.clear_space
+        run: docker ps -aq | xargs -r docker rm -f
+
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-edge
+
+      - uses: ./.github/actions/terraform-root
+        with:
+          root: lab-05/edge
+          address: ${{ steps.state.outputs.address }}
+          lock_address: ${{ steps.state.outputs.lock_address }}
+          apply: ${{ github.event_name != 'pull_request' }}
+
+      - name: The front door answers
+        if: github.event_name != 'pull_request'
+        run: |
+          curl -fsS -m 10 --retry 20 --retry-delay 3 --retry-all-errors "$BASE_URL/health"
+          for e in integration prod; do
+            curl -s -m 10 -o /dev/null -w "/$e/health answers %{http_code}\n" "$BASE_URL/$e/health"
+          done
+
+  integration:
+    needs: [resolve, edge]
+    runs-on: ubuntu-24.04
+    environment:
+      name: integration
+      url: https://grizik.tech/${{ github.repository_owner }}/integration/ready
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      TF_VAR_image: ${{ needs.resolve.outputs.image }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_registry_username: ${{ github.actor }}
+      TF_VAR_registry_password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-integration
+
+      - uses: ./.github/actions/terraform-root
+        with:
+          root: lab-05/envs/integration
+          address: ${{ steps.state.outputs.address }}
+          lock_address: ${{ steps.state.outputs.lock_address }}
+          apply: ${{ github.event_name != 'pull_request' }}
+
+      - name: Integration answers with this digest
+        if: github.event_name != 'pull_request'
+        run: bash lab-05/wait-for.sh "$BASE_URL/integration" "${{ needs.resolve.outputs.digest }}"
+
+  # Not on pull requests: the protection rule would stop even a plan
+  prod:
+    if: github.event_name != 'pull_request'
+    needs: [resolve, integration]
+    runs-on: ubuntu-24.04
+    environment:
+      name: prod
+      url: https://grizik.tech/${{ github.repository_owner }}/prod/ready
+    permissions:
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      TF_VAR_image: ${{ needs.resolve.outputs.image }}
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_app_secret: ${{ secrets.APP_SECRET }}
+      TF_VAR_cat_greeting: ${{ vars.CAT_GREETING }}
+      TF_VAR_registry_username: ${{ github.actor }}
+      TF_VAR_registry_password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: cert
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
+        with:
+          signer: https://grizik.tech
+
+      - id: state
+        uses: kse-ci-cd-basics-course/catshop-grader/catshop-state@v1
+        with:
+          login: ${{ steps.cert.outputs.login }}
+          state_name: lab-05-prod
+
+      - uses: ./.github/actions/terraform-root
+        with:
+          root: lab-05/envs/prod
+          address: ${{ steps.state.outputs.address }}
+          lock_address: ${{ steps.state.outputs.lock_address }}
+          apply: "true"
+
+      - name: Prod answers with this digest
+        run: bash lab-05/wait-for.sh "$BASE_URL/prod" "${{ needs.resolve.outputs.digest }}"
+
+      # 2 GB disk quota: keep only what is running, a rollback pulls again
+      - name: Remove unused images
+        run: docker image prune -af

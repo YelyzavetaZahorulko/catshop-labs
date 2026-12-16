@@ -1,0 +1,48 @@
+name: terraform root
+description: Init one Terraform root against its own state, plan it, and apply that plan when asked
+
+inputs:
+  root:
+    description: Folder of the root
+    required: true
+  address:
+    description: State address, from catshop-state
+    required: true
+  lock_address:
+    description: Lock address, from catshop-state
+    required: true
+  apply:
+    description: '"true" applies the plan, anything else only shows it'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: 1.9.8
+        terraform_wrapper: false
+
+    - name: Init
+      shell: bash
+      working-directory: ${{ inputs.root }}
+      env:
+        ADDRESS: ${{ inputs.address }}
+        LOCK_ADDRESS: ${{ inputs.lock_address }}
+      run: |
+        terraform init -no-color -reconfigure \
+          -backend-config="address=$ADDRESS" \
+          -backend-config="lock_address=$LOCK_ADDRESS" \
+          -backend-config="unlock_address=$LOCK_ADDRESS"
+
+    - name: Plan
+      shell: bash
+      working-directory: ${{ inputs.root }}
+      # The provider opens an SSH session per call; the server caps how many
+      run: terraform plan -no-color -input=false -parallelism=4 -lock-timeout=2m -out=tfplan
+
+    - name: Apply
+      if: inputs.apply == 'true'
+      shell: bash
+      working-directory: ${{ inputs.root }}
+      run: terraform apply -no-color -input=false -parallelism=4 -lock-timeout=2m tfplan
