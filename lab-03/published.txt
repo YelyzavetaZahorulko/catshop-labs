@@ -1,0 +1,1 @@
+ghcr.io/yelyzavetazahorulko/catshop-lab-03@sha256:17456bc39355aca03611f3bfed3ccfeca52ddbbcd2af3ed1058ce46e5149f6e7

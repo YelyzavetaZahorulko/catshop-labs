@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+__pycache__
+*.pyc
+.pytest_cache
+data/
+*.log
+.DS_Store
+tests/
+qa/
+partner/
+*.md

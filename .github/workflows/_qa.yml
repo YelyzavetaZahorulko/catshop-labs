@@ -1,0 +1,82 @@
+name: _qa
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: Image to test, pinned by digest (ghcr.io/...@sha256:...)
+        type: string
+        required: true
+      working-directory:
+        description: The lab folder that holds qa/
+        type: string
+        required: true
+      profile:
+        description: '"partner" starts the partner stub, anything else leaves it out'
+        type: string
+        required: false
+        default: none
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    name: qa
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    env:
+      QA_IMAGE: ${{ inputs.image }}
+      QA_PROFILE: ${{ inputs.profile }}
+      QA_BASE_URL: http://localhost:8080
+      COMPOSE_FILE: ${{ inputs.working-directory }}/qa/compose.qa.yaml
+      COMPOSE_PROFILES: ${{ inputs.profile == 'partner' && 'partner' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python and dependencies
+        uses: ./.github/actions/setup-python-deps
+        with:
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull the image
+        run: docker pull "$QA_IMAGE"
+
+      - name: Start the stack
+        run: docker compose up -d --wait
+
+      - name: Wait for the partner
+        if: inputs.profile == 'partner'
+        run: |
+          for i in $(seq 1 30); do
+            curl -fs "$QA_BASE_URL/price/MK-II" && exit 0
+            sleep 1
+          done
+          exit 1
+
+      - name: Run the QA suite
+        run: python -m pytest "${{ inputs.working-directory }}/qa" -v --junitxml=qa-report-${{ inputs.profile }}.xml
+
+      - name: Stack logs
+        if: failure()
+        run: docker compose logs
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-report-${{ inputs.profile }}
+          path: qa-report-${{ inputs.profile }}.xml
+
+      - name: Tear the stack down
+        if: always()
+        run: docker compose down -v
