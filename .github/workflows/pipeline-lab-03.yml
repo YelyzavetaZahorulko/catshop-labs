@@ -37,11 +37,12 @@ jobs:
       working-directory: lab-03
       image-name: catshop-lab-03
       python-version: "3.12"
-      push: true
+      push: ${{ github.event_name != 'pull_request' }}
 
   qa:
     name: qa (${{ matrix.profile }})
     needs: build
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
