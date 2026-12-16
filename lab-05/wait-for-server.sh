@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# Some runners cannot reach the course server for a while; retry instead of failing the job
+# Some runners cannot reach the course server at all: fail fast, a re-run gets another runner
 set -euo pipefail
 
-for i in $(seq 1 30); do
-  if curl -fsS --connect-timeout 5 -m 10 https://grizik.tech/slots; then
-    echo " reachable on attempt $i"
-    exit 0
-  fi
-  sleep 5
+for _ in 1 2 3; do
+  curl -fsS --connect-timeout 8 -m 12 https://grizik.tech/slots && exit 0
+  sleep 2
 done
 
 echo "::error::grizik.tech is unreachable from this runner, re-run the failed jobs"
