@@ -116,6 +116,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Wait for the course server
+        run: bash lab-05/wait-for-server.sh
+
       - id: cert
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
@@ -170,6 +173,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Wait for the course server
+        run: bash lab-05/wait-for-server.sh
+
       - id: cert
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
@@ -213,6 +219,9 @@ jobs:
       TF_VAR_registry_password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Wait for the course server
+        run: bash lab-05/wait-for-server.sh
 
       - id: cert
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
