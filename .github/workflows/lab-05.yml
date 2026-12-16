@@ -2,7 +2,8 @@ name: lab-05
 
 on:
   push:
-    branches: [main]
+    # lab-05 is temporary: it deploys while the pull request is under review
+    branches: [main, lab-05]
     paths:
       - "lab-05/**"
       - "!lab-05/**.md"
@@ -119,6 +120,10 @@ jobs:
         uses: kse-ci-cd-basics-course/catshop-grader/catshop-cert@v1
         with:
           signer: https://grizik.tech
+
+      - name: Take the port back from lab 4
+        if: github.event_name != 'pull_request'
+        run: docker rm -f proxy web-0 web-1 db || true
 
       - name: Clear the space
         if: inputs.clear_space
