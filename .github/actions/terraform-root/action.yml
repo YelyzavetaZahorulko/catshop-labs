@@ -46,3 +46,9 @@ runs:
       shell: bash
       working-directory: ${{ inputs.root }}
       run: terraform apply -no-color -input=false -parallelism=4 -lock-timeout=2m tfplan
+
+    - name: Second plan is empty
+      if: inputs.apply == 'true'
+      shell: bash
+      working-directory: ${{ inputs.root }}
+      run: terraform plan -no-color -input=false -parallelism=4 -lock-timeout=2m -detailed-exitcode

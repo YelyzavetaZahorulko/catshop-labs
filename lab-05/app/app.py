@@ -11,6 +11,7 @@ it. So this file's job is to make that difference visible:
     /version   WHICH BYTES        the digest this image was deployed as
     /visits    OUR state          a counter, in this environment's own database
     /cats      the shop           the catalogue, with this environment's greeting
+    /metrics   HOW IT IS DOING    requests, errors and latency of this copy
 
 Nothing here reads a file to decide how to behave and nothing here knows the
 name of a machine. Everything comes from the environment, which is the whole
@@ -20,12 +21,24 @@ Do not change this file in lab 5. Lab 6 changes it, and that is lab 6.
 """
 import hashlib
 import json
+import logging
 import os
 import socket
+import sys
 import time
+import uuid
 from pathlib import Path
 
-from flask import Flask, jsonify, request
+from flask import Flask, Response, g, has_request_context, jsonify, request
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    CollectorRegistry,
+    Counter,
+    Histogram,
+    disable_created_metrics,
+    generate_latest,
+)
+from werkzeug.serving import run_simple
 
 app = Flask(__name__)
 
@@ -66,6 +79,50 @@ CATALOGUE = [
     {"sku": "cat-004", "name": "Murchyk", "price": 29.0},
     {"sku": "cat-005", "name": "Lapka", "price": 61.0},
 ]
+
+
+# ── logs ─────────────────────────────────────────────────────────────────────
+class JSONFormatter(logging.Formatter):
+    """One JSON object per line, with the request id when there is a request."""
+
+    def format(self, record):
+        line = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(record.created)),
+            "level": record.levelname.lower(),
+            "msg": record.getMessage(),
+            "env": APP_ENV,
+        }
+        if has_request_context() and "request_id" in g:
+            line["request_id"] = g.request_id
+        line.update(getattr(record, "fields", {}))
+        if record.exc_info:
+            line["error"] = self.formatException(record.exc_info)
+        return json.dumps(line)
+
+
+handler = logging.StreamHandler(sys.stdout)
+handler.setFormatter(JSONFormatter())
+logging.basicConfig(level=logging.WARNING, handlers=[handler])
+logging.getLogger("werkzeug").setLevel(logging.ERROR)
+log = logging.getLogger("catshop")
+log.setLevel(LOG_LEVEL.upper())
+
+# ── metrics ──────────────────────────────────────────────────────────────────
+disable_created_metrics()
+REGISTRY = CollectorRegistry()
+REQUESTS = Counter(
+    "app_requests_total", "Requests answered", ["route", "status"], registry=REGISTRY
+)
+# No labels, so it exists at 0 before the first error
+ERRORS = Counter("app_errors_total", "Requests answered with 5xx", registry=REGISTRY)
+# The last bucket is the database connect timeout
+LATENCY = Histogram(
+    "app_request_seconds",
+    "Time to answer a request",
+    ["route"],
+    buckets=(0.001, 0.005, 0.0075, 0.01, 0.025, 0.1, 0.5, 3),
+    registry=REGISTRY,
+)
 
 
 def fingerprint(value):
@@ -118,12 +175,12 @@ def init_db():
                     "CREATE TABLE IF NOT EXISTS visits ("
                     "  id serial PRIMARY KEY, at timestamptz DEFAULT now())"
                 )
-            print(f"db ready after {attempt} attempt(s)", flush=True)
+            log.info("db ready", extra={"fields": {"attempt": attempt}})
             return True
         except Exception as exc:  # noqa: BLE001 — any driver error means "not yet"
-            print(f"db not ready ({attempt}/{DB_RETRIES}): {exc}", flush=True)
+            log.warning("db not ready", extra={"fields": {"attempt": attempt, "error": str(exc)}})
             time.sleep(1)
-    print("giving up on the database — /visits will answer 503", flush=True)
+    log.error("giving up on the database, /visits will answer 503")
     return False
 
 
@@ -141,7 +198,44 @@ def bump_file():
     return n
 
 
+# ── every request ────────────────────────────────────────────────────────────
+@app.before_request
+def start_request():
+    g.started = time.perf_counter()
+    g.request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    log.info("request started", extra={"fields": {"method": request.method, "path": request.path}})
+
+
+# Flask also runs this for an unhandled exception, with the 500 it became
+@app.after_request
+def finish_request(response):
+    seconds = time.perf_counter() - g.started
+    route = request.url_rule.rule if request.url_rule else "unmatched"
+    if route != "/metrics":
+        REQUESTS.labels(route=route, status=response.status_code).inc()
+        LATENCY.labels(route=route).observe(seconds)
+        if response.status_code >= 500:
+            ERRORS.inc()
+    response.headers["X-Request-ID"] = g.request_id
+    log.info(
+        "request finished",
+        extra={
+            "fields": {
+                "route": route,
+                "status": response.status_code,
+                "duration_ms": round(seconds * 1000, 2),
+            }
+        },
+    )
+    return response
+
+
 # ── routes ───────────────────────────────────────────────────────────────────
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(REGISTRY), content_type=CONTENT_TYPE_LATEST)
+
+
 @app.get("/health")
 def health():
     """Liveness. Says nothing about the database, on purpose."""
@@ -221,11 +315,17 @@ if __name__ == "__main__":
     if DATABASE_URL:
         init_db()
     port = int(os.environ.get("PORT", "8080"))
-    print(
-        f"catshop up on {port} env={APP_ENV} config={config_hash()} "
-        f"store={'postgres' if DATABASE_URL else COUNTER_FILE}",
-        flush=True,
+    log.info(
+        "catshop up",
+        extra={
+            "fields": {
+                "port": port,
+                "config": config_hash(),
+                "store": "postgres" if DATABASE_URL else str(COUNTER_FILE),
+            }
+        },
     )
     # Threaded, single process. One process is why a counter in memory is a
     # counter, which matters the moment lab 6 adds one.
-    app.run(host="0.0.0.0", port=port, threaded=True)
+    # Not app.run(): that one prints a banner that is not JSON.
+    run_simple("0.0.0.0", port, app, threaded=True)
