@@ -3,6 +3,20 @@
 One repository. One folder per lab. Every lab lands here, so by December this repo *is* your
 portfolio: a commit history that shows an application going from a laptop to production.
 
+## What runs here now
+
+A push builds the app from `lab-05/app` once, publishes it to GHCR and deploys that digest to two
+environments with Terraform. Prod waits for a manual approval.
+
+- pipeline: `.github/workflows/lab-05.yml`
+- Terraform: `lab-05/edge` (front door), `lab-05/envs/*` (environments), `lab-05/modules/stack`
+- live: [integration](https://grizik.tech/YelyzavetaZahorulko/integration/ready), [prod](https://grizik.tech/YelyzavetaZahorulko/prod/ready)
+- metrics: queries in `lab-06/QUERIES.md`
+
+Labs 1-4 are in their own branches and pull requests.
+
+## The course
+
 A folder appears when its lab is announced. Each one arrives with the application and its fixtures
 already in it — what is **missing** from a lab folder is the work, and that is what you write.
 
